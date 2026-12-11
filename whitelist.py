@@ -11,6 +11,10 @@ import websockets
 ws = None
 lock = asyncio.Lock()
 
+class UserNotFoundException(Exception):
+    """No user was found matching the given username"""
+    def __init__(self, username):
+        super().__init__(f"No user was found with the namae: {username}")
 
 async def connect():
     global ws
@@ -43,26 +47,36 @@ async def send_request(method, params):
 
 
 async def add_java_player(username: str):
-    await real_user(username)
-    await send_request("minecraft:allowlist/add", [[{"name": username}]])
+    user = await get_java_uuid(username)
+    await send_request("minecraft:allowlist/add", [[{
+        "id": str(UUID(user["id"])),
+        "name": user["name"]
+        }]])
 
 
 async def add_bedrock_player(username: str):
-    xuid = await get_xuid(username)
+    account = await get_xbox_account(username)
+    xuid = account["xuid"]
+    gamertag = account["gamertag"]
+    if xuid is None:
+        raise(UserNotFoundException(username))
     player_uuid = xuid_to_uuid(xuid)
     await send_request("minecraft:allowlist/add", [[{
         "id": player_uuid,
-        "name": f".{username}"
+        "name": f".{gamertag}"
     }]])
     return player_uuid
 
 
-async def real_user(username: str) -> bool:
+async def get_java_uuid(username: str):
     parsed_url: str = (f"https://api.mojang.com/users/profiles/minecraft/{quote_plus(username)}")
     res = requests.get(url= parsed_url)
-    return not(res.status_code >= 400)
+    if not(res.status_code >= 400):
+        return res.json()
+    else:
+        raise(UserNotFoundException(username))
 
-async def get_xuid(bedrock_username: str):
+async def get_xbox_account(bedrock_username: str):
     xblio_url: str = f"https://api.xbl.io/v2/search/{quote_plus(bedrock_username)}"
     headers = {
         'X-Authorization': os.environ["API_KEY"]
@@ -70,7 +84,7 @@ async def get_xuid(bedrock_username: str):
     response = requests.get(xblio_url, headers=headers)
     for person in response.json()["content"]["people"]:
         if person["uniqueModernGamertag"].lower() == bedrock_username.lower():
-            return person["xuid"]
+            return person
     return None
 
 def xuid_to_uuid(xuid: int) -> str:
